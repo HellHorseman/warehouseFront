@@ -146,7 +146,7 @@ export default function InvoicesPage() {
                 width={800} // Пошире для формы
                 styles={{
                     header: { background: '#1A1A1A' },
-                    content: { background: '#1A1A1A' },
+                    container: { background: '#1A1A1A' },
                     body: { background: '#1A1A1A' }
                 }}
                 destroyOnClose // Чтобы форма сбрасывалась при закрытии

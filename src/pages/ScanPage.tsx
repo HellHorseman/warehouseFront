@@ -96,12 +96,24 @@ export default function ScanPage() {
         setLoading(true);
         try {
             if (selectedInvoiceId) {
-                // Ищем в рамках накладной
+                // Умное сканирование
                 const res = await api.get(`/invoices/${selectedInvoiceId}/scan?qrCode=${code}`);
-                message.success(`Найдено в накладной: ${res.data.unitName || res.data.serialNumber}`);
-                // Можно установить unit из res.data, если бэкенд отдает полные данные
+                message.success(`Успешно! ${res.data.unitName || res.data.serialNumber} обработан`);
+
+                // Обновляем список накладных (чтобы статус изменился, если накладная закрылась)
+                const invRes = await api.get('/invoices');
+                setInvoices(invRes.data.filter((i: any) =>
+                    i.status === 'draft' || i.status === 'shipped' || i.status === 'partially_returned'
+                ));
+
+                // Если накладная закрылась, сбрасываем выбор
+                const currentInv = invRes.data.find((i: any) => i.id === selectedInvoiceId);
+                if (currentInv && !['draft', 'shipped', 'partially_returned'].includes(currentInv.status)) {
+                    setSelectedInvoiceId(null);
+                    message.info('Накладная полностью закрыта');
+                }
             } else {
-                // Обычный поиск
+                // Обычный поиск (без накладной)
                 const response = await api.get(`/units/qr/${code}`);
                 setUnit(response.data);
             }

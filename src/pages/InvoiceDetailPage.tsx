@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Card, Descriptions, Tag, Button, Space, Typography, message, Popconfirm, InputNumber, Modal, Select, Form, Collapse, Table, Checkbox, Input } from 'antd';
 import { ArrowLeftOutlined, DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import { api } from '../api/axios';
+import { Html5QrcodeScanner } from 'html5-qrcode';
 
 interface InvoiceItem {
     id: number;
@@ -45,7 +46,8 @@ export default function InvoiceDetailPage() {
     const { id } = useParams<{ id: string }>();
     const navigate = useNavigate();
     const [invoice, setInvoice] = useState<Invoice | null>(null);
-    const [boxes, setBoxes] = useState<Box[]>([]);
+    const [boxes, setBoxes] = useState<Box[]>([]); // <-- Вернули состояние для ящиков
+    const scannerRef = useRef<Html5QrcodeScanner | null>(null);
 
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [units, setUnits] = useState<Unit[]>([]);
@@ -79,11 +81,60 @@ export default function InvoiceDetailPage() {
 
     useEffect(() => {
         fetchInvoice();
-        fetchBoxes();
+        fetchBoxes(); // <-- Загружаем ящики
         Promise.all([api.get('/units?status=warehouse'), api.get('/bulk-items')])
-            .then(([unitsRes, bulkRes]) => { setUnits(unitsRes.data); setBulkItems(bulkRes.data); })
+            .then(([unitsRes, bulkRes]) => {
+                setUnits(unitsRes.data);
+                setBulkItems(bulkRes.data);
+            })
             .catch(() => message.error('Ошибка загрузки справочников'));
     }, [id]);
+
+    // Инициализация сканера внутри накладной
+    useEffect(() => {
+        if (!invoice || (invoice.status !== 'draft' && invoice.status !== 'shipped' && invoice.status !== 'partially_returned')) {
+            return;
+        }
+
+        const timer = setTimeout(() => {
+            const readerElement = document.getElementById("invoice-reader");
+            if (!readerElement) return;
+
+            readerElement.innerHTML = "";
+
+            const scanner = new Html5QrcodeScanner(
+                "invoice-reader",
+                { fps: 10, qrbox: { width: 250, height: 250 } },
+                false
+            );
+
+            scanner.render(
+                async (decodedText) => {
+                    scanner.pause(true);
+                    try {
+                        await api.get(`/invoices/${invoice.id}/scan?qrCode=${decodedText}`);
+                        message.success('Код считан!');
+                        fetchInvoice();
+                    } catch (error: any) {
+                        message.error(error.response?.data?.message || 'Ошибка сканирования');
+                    } finally {
+                        setTimeout(() => scanner.resume(), 1000);
+                    }
+                },
+                () => {}
+            );
+
+            scannerRef.current = scanner;
+        }, 200);
+
+        return () => {
+            clearTimeout(timer);
+            if (scannerRef.current) {
+                scannerRef.current.clear().catch(e => console.error(e));
+                scannerRef.current = null;
+            }
+        };
+    }, [invoice?.id, invoice?.status]);
 
     const handleShip = async () => {
         try {
@@ -102,7 +153,6 @@ export default function InvoiceDetailPage() {
         setSelectedUnits(available);
         setScannedUnits([]);
 
-        // Инициализируем мелкое (по умолчанию 0)
         const initialBulk: Record<number, number> = {};
         invoice.items.filter(i => i.bulkItemId && i.qtyReturned < i.qtyShipped).forEach(i => {
             initialBulk[i.bulkItemId as number] = 0;
@@ -119,7 +169,7 @@ export default function InvoiceDetailPage() {
             await api.post(`/invoices/${id}/receive`, {
                 unitIds: selectedUnits,
                 scannedUnitIds: scannedUnits,
-                bulkReturns: bulkReturns // Передаем количества
+                bulkReturns: bulkReturns
             });
             message.success('Приёмка выполнена!');
             setIsReceiveModalOpen(false);
@@ -197,7 +247,6 @@ export default function InvoiceDetailPage() {
     if (!invoice) return <div style={{ color: '#fff' }}>Загрузка...</div>;
     const isDraft = invoice.status === 'draft';
 
-    // Группировка данных
     const unassignedItems = invoice.items.filter(i => !i.boxId);
     const itemsByBox = invoice.items.reduce((acc, item) => {
         if (item.boxId) {
@@ -207,6 +256,7 @@ export default function InvoiceDetailPage() {
         return acc;
     }, {} as Record<number, InvoiceItem[]>);
 
+    // Теперь boxOptions снова работает
     const boxOptions = boxes
         .filter(b => b.status === 'on_stock')
         .map(b => ({ value: b.id, label: `${b.code}${b.name ? ' - ' + b.name : ''}` }));
@@ -220,6 +270,23 @@ export default function InvoiceDetailPage() {
                     return <InputNumber min={1} defaultValue={qty} onBlur={(e) => { const val = parseInt(e.target.value); if (val && val !== qty) handleQtyChange(r.id, val); }} size="small" />;
                 }
                 return qty;
+            }
+        },
+        {
+            title: 'Статус',
+            width: 120,
+            render: (_: any, r: InvoiceItem) => {
+                if (invoice.status === 'draft') {
+                    return r.qtyShipped > 0
+                        ? <Tag color="green">Отгружено</Tag>
+                        : <Tag color="default">Ожидает</Tag>;
+                }
+                if (invoice.status === 'shipped' || invoice.status === 'partially_returned') {
+                    return r.qtyReturned > 0
+                        ? <Tag color="green">Принято</Tag>
+                        : <Tag color="orange">Ожидает</Tag>;
+                }
+                return null;
             }
         },
         ...(!isDraft ? [{
@@ -294,7 +361,6 @@ export default function InvoiceDetailPage() {
         })
     ];
 
-    // Получаем список позиций для приёмки (только невозвращенные QR)
     const receiveItems = invoice.items.filter(i => i.unitId && i.qtyReturned === 0);
 
     return (
@@ -316,6 +382,24 @@ export default function InvoiceDetailPage() {
                 </Descriptions>
             </Card>
 
+            {(invoice.status === 'draft' || invoice.status === 'shipped' || invoice.status === 'partially_returned') && (
+                <Card title="Быстрое сканирование" style={{ background: '#1A1A1A', border: 'none' }}>
+                    <div
+                        id="invoice-reader"
+                        style={{
+                            width: '100%',
+                            maxWidth: '400px',
+                            margin: '0 auto',
+                            minHeight: '250px',
+                            background: '#000'
+                        }}
+                    />
+                    <Typography.Text style={{ color: '#888', display: 'block', textAlign: 'center', marginTop: 8 }}>
+                        Наведите камеру на QR-код оборудования
+                    </Typography.Text>
+                </Card>
+            )}
+
             <Card title="Позиции" style={{ background: '#1A1A1A', border: 'none' }} extra={isDraft && <Button type="primary" icon={<PlusOutlined />} onClick={() => setIsModalOpen(true)}>Добавить</Button>}>
                 <Collapse items={collapseItems} style={{ background: '#111', borderColor: '#333' }} />
             </Card>
@@ -330,7 +414,7 @@ export default function InvoiceDetailPage() {
             </Space>
 
             {/* Модалка добавления позиции */}
-            <Modal title={<span style={{ color: '#fff' }}>Добавить позицию</span>} open={isModalOpen} onCancel={() => setIsModalOpen(false)} footer={null} styles={{ header: { background: '#1A1A1A' }, content: { background: '#1A1A1A' }, body: { background: '#1A1A1A' } }}>
+            <Modal title={<span style={{ color: '#fff' }}>Добавить позицию</span>} open={isModalOpen} onCancel={() => setIsModalOpen(false)} footer={null} styles={{ header: { background: '#1A1A1A' }, container: { background: '#1A1A1A' }, body: { background: '#1A1A1A' } }}>
                 <Form form={form} onFinish={handleAddItem} layout="vertical">
                     <Form.Item name="unitId" label={<span style={{ color: '#fff' }}>Оборудование с QR</span>}>
                         <Select allowClear placeholder="Выберите" options={units.filter(u => !invoice.items.some(i => i.unitId === u.id)).map(u => ({ value: u.id, label: `${u.modelName} (${u.serialNumber})` }))} />
@@ -353,13 +437,12 @@ export default function InvoiceDetailPage() {
                 onOk={handleConfirmReceive}
                 okText="Подтвердить"
                 cancelText="Отмена"
-                styles={{ header: { background: '#1A1A1A' }, content: { background: '#1A1A1A' }, body: { background: '#1A1A1A' } }}
+                styles={{ header: { background: '#1A1A1A' }, container: { background: '#1A1A1A' }, body: { background: '#1A1A1A' } }}
             >
                 <Typography.Text style={{ color: '#9CA3AF', display: 'block', marginBottom: 16 }}>
                     Отметьте галочками то, что вернулось. Сканируйте QR, если он есть.
                 </Typography.Text>
 
-                {/* Поле для сканирования */}
                 <Input.Search
                     placeholder="Сканируйте QR или введите серийник"
                     enterButton="Сканировать"

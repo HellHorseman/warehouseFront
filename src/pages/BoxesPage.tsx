@@ -203,10 +203,10 @@ export default function BoxesPage() {
             width: 120,
             render: (_, record) => (
                 <Space>
-                    <Button size="small" onClick={() => handlePrintQr(record.id, record.serialNumber, 55)}>
+                    <Button size="small" onClick={() => handlePrintQr(record.id, record.qrCode, 55)}>
                         Стандарт
                     </Button>
-                    <Button size="small" onClick={() => handlePrintQr(record.id, record.serialNumber, 30)}>
+                    <Button size="small" onClick={() => handlePrintQr(record.id, record.qrCode, 30)}>
                         3x1.5
                     </Button>
                 </Space>
@@ -238,7 +238,7 @@ export default function BoxesPage() {
                     ),
                     <Button key="close" onClick={() => setIsModalOpen(false)}>Закрыть</Button>
                 ]}
-                styles={{ header: { background: '#1A1A1A' }, content: { background: '#1A1A1A' }, body: { background: '#1A1A1A' } }}
+                styles={{ header: { background: '#1A1A1A' }, container: { background: '#1A1A1A' }, body: { background: '#1A1A1A' } }}
             >
                 {selectedBox && (
                     <Space direction="vertical" style={{ width: '100%' }}>
@@ -273,7 +273,7 @@ export default function BoxesPage() {
                 open={isCreateModalOpen}
                 onCancel={() => setIsCreateModalOpen(false)}
                 footer={null}
-                styles={{ header: { background: '#1A1A1A' }, content: { background: '#1A1A1A' }, body: { background: '#1A1A1A' } }}
+                styles={{ header: { background: '#1A1A1A' }, container: { background: '#1A1A1A' }, body: { background: '#1A1A1A' } }}
             >
                 <Form form={form} layout="vertical" onFinish={handleCreateBox}>
                     <Form.Item name="code" label={<span style={{ color: '#fff' }}>Код ящика</span>} rules={[{ required: true }]}>

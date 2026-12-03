@@ -138,7 +138,7 @@ export default function UsersPage() {
                 footer={null}
                 styles={{
                     header: { background: '#1A1A1A' },
-                    content: { background: '#1A1A1A' },
+                    container: { background: '#1A1A1A' },
                     body: { background: '#1A1A1A' }
                 }}
             >

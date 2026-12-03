@@ -10,7 +10,7 @@ import UsersPage from './pages/UsersPage';
 import BoxesPage from './pages/BoxesPage';
 import { useAuthStore } from './store/authStore';
 
-const AdminRoute = ({ children }: { children: JSX.Element }) => {
+const AdminRoute = ({ children }: { children: React.ReactNode }) => {
     const getRole = useAuthStore((state) => state.getRole);
     return getRole() === 'ADMIN' ? children : <Navigate to="/scan" replace />;
 };

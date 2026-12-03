@@ -1,11 +1,13 @@
 import axios from 'axios';
 import { useAuthStore } from '../store/authStore';
 
-const host = window.location.hostname; // Получаем IP или localhost, с которого открыта страница
-const port = '8080';
+// Если мы в режиме разработки (Vite), используем localhost:8080
+// Если в продакшене (собранный билд), используем относительный путь /api (Nginx проксирует)
+const isDev = import.meta.env.DEV;
+const baseURL = isDev ? 'http://localhost:8080/api' : '/api';
 
 export const api = axios.create({
-    baseURL: `http://${host}:${port}/api`,
+    baseURL,
 });
 
 api.interceptors.request.use((config) => {
@@ -19,12 +21,10 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
     (response) => response,
     (error) => {
-        // Выкидываем на логин ТОЛЬКО если токен протух (401)
         if (error.response?.status === 401) {
             useAuthStore.getState().logout();
             window.location.href = '/login';
         }
-        // Если 403 или 500 — просто отдаем ошибку дальше, чтобы компонент показал message.error
         return Promise.reject(error);
     }
 );
