@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Card, Descriptions, Tag, Button, Space, Typography, message, Popconfirm, InputNumber, Modal, Select, Form, Collapse, Table, Checkbox, Input } from 'antd';
-import { ArrowLeftOutlined, DeleteOutlined, PlusOutlined } from '@ant-design/icons';
+import {ArrowLeftOutlined, CheckCircleOutlined, DeleteOutlined, PlusOutlined} from '@ant-design/icons';
 import { api } from '../api/axios';
-import { Html5QrcodeScanner } from 'html5-qrcode';
+import {Html5QrcodeScanner, Html5QrcodeScanType} from 'html5-qrcode';
 
 interface InvoiceItem {
     id: number;
@@ -39,15 +39,30 @@ interface Box {
 interface Unit { id: number; serialNumber: string; modelName: string; }
 interface BulkItem { id: number; name: string; }
 
-const statusColors: Record<string, string> = { draft: 'default', shipped: 'blue', partially_returned: 'orange', returned: 'green' };
-const statusLabels: Record<string, string> = { draft: 'Черновик', shipped: 'Отгружена', partially_returned: 'Частичный возврат', returned: 'Возвращена' };
+const statusColors: Record<string, string> = {
+    draft: 'default',
+    partially_shipped: 'orange',
+    shipped: 'blue',
+    partially_returned: 'orange',
+    returned: 'green'
+};
+
+const statusLabels: Record<string, string> = {
+    draft: 'Черновик',
+    partially_shipped: 'Частично отгружена',
+    shipped: 'Отгружена',
+    partially_returned: 'Частичный возврат',
+    returned: 'Возвращена'
+};
 
 export default function InvoiceDetailPage() {
     const { id } = useParams<{ id: string }>();
     const navigate = useNavigate();
     const [invoice, setInvoice] = useState<Invoice | null>(null);
-    const [boxes, setBoxes] = useState<Box[]>([]); // <-- Вернули состояние для ящиков
+    const [boxes, setBoxes] = useState<Box[]>([]);
     const scannerRef = useRef<Html5QrcodeScanner | null>(null);
+    const [justScanned, setJustScanned] = useState<number[]>([]);
+    const [scannedToShip, setScannedToShip] = useState<number[]>([]);
 
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [units, setUnits] = useState<Unit[]>([]);
@@ -81,7 +96,7 @@ export default function InvoiceDetailPage() {
 
     useEffect(() => {
         fetchInvoice();
-        fetchBoxes(); // <-- Загружаем ящики
+        fetchBoxes();
         Promise.all([api.get('/units?status=warehouse'), api.get('/bulk-items')])
             .then(([unitsRes, bulkRes]) => {
                 setUnits(unitsRes.data);
@@ -92,7 +107,7 @@ export default function InvoiceDetailPage() {
 
     // Инициализация сканера внутри накладной
     useEffect(() => {
-        if (!invoice || (invoice.status !== 'draft' && invoice.status !== 'shipped' && invoice.status !== 'partially_returned')) {
+        if (!invoice || (invoice.status !== 'draft' && invoice.status !== 'shipped' && invoice.status !== 'partially_returned' && invoice.status !== 'partially_shipped')) {
             return;
         }
 
@@ -104,13 +119,23 @@ export default function InvoiceDetailPage() {
 
             const scanner = new Html5QrcodeScanner(
                 "invoice-reader",
-                { fps: 10, qrbox: { width: 250, height: 250 } },
+                {
+                    fps: 10,
+                    qrbox: { width: 250, height: 250 },
+                    supportedScanTypes: [
+                        Html5QrcodeScanType.SCAN_TYPE_CAMERA,
+                        Html5QrcodeScanType.SCAN_TYPE_FILE
+                    ]
+                },
                 false
             );
 
             scanner.render(
                 async (decodedText) => {
-                    scanner.pause(true);
+                    try {
+                        scanner.pause(true);
+                    } catch (e) { /* Игнорируем */ }
+
                     try {
                         await api.get(`/invoices/${invoice.id}/scan?qrCode=${decodedText}`);
                         message.success('Код считан!');
@@ -118,7 +143,9 @@ export default function InvoiceDetailPage() {
                     } catch (error: any) {
                         message.error(error.response?.data?.message || 'Ошибка сканирования');
                     } finally {
-                        setTimeout(() => scanner.resume(), 1000);
+                        try {
+                            setTimeout(() => scanner.resume(), 1000);
+                        } catch (e) { /* Игнорируем */ }
                     }
                 },
                 () => {}
@@ -137,9 +164,20 @@ export default function InvoiceDetailPage() {
     }, [invoice?.id, invoice?.status]);
 
     const handleShip = async () => {
+        if (!invoice) return;
+
+        const totalQr = invoice.items.filter(i => i.unitId !== null).length;
+        const scannedQr = invoice.items.filter(i => i.unitId !== null && i.qtyShipped > 0).length;
+
+        // Если отсканировано не всё, спрашиваем подтверждение
+        if (scannedQr < totalQr) {
+            const confirm = window.confirm(`Вы отсканировали только ${scannedQr} из ${totalQr} единиц. Отгрузить то, что есть?`);
+            if (!confirm) return;
+        }
+
         try {
-            await api.post(`/invoices/${id}/ship`, {});
-            message.success('Накладная отгружена!');
+            await api.post(`/invoices/${id}/ship`, { unitIds: [] });
+            message.success('Накладная закрыта (отгружена)');
             fetchInvoice();
         } catch (error: any) {
             message.error(error.response?.data?.message || 'Ошибка отгрузки');
@@ -244,8 +282,13 @@ export default function InvoiceDetailPage() {
         }
     };
 
+    // === ПРОВЕРКА НА NULL (чтобы не было ошибки) ===
     if (!invoice) return <div style={{ color: '#fff' }}>Загрузка...</div>;
-    const isDraft = invoice.status === 'draft';
+
+    // Теперь вычисления безопасны
+    const totalQr = invoice.items.filter(i => i.unitId !== null).length;
+    const scannedQr = invoice.items.filter(i => i.unitId !== null && i.qtyShipped > 0).length;
+    const isDraft = invoice.status === 'draft' || invoice.status === 'partially_shipped';
 
     const unassignedItems = invoice.items.filter(i => !i.boxId);
     const itemsByBox = invoice.items.reduce((acc, item) => {
@@ -256,13 +299,25 @@ export default function InvoiceDetailPage() {
         return acc;
     }, {} as Record<number, InvoiceItem[]>);
 
-    // Теперь boxOptions снова работает
     const boxOptions = boxes
         .filter(b => b.status === 'on_stock')
         .map(b => ({ value: b.id, label: `${b.code}${b.name ? ' - ' + b.name : ''}` }));
 
     const itemColumns = [
-        { title: 'Наименование', render: (_: any, r: InvoiceItem) => r.unitName || r.bulkItemName || 'Неизвестно' },
+        {
+            title: 'Наименование',
+            render: (_: any, r: InvoiceItem) => (
+                <Space>
+                    {r.unitName || r.bulkItemName || 'Неизвестно'}
+                    {invoice.status === 'draft' && r.qtyShipped > 0 && (
+                        <Tag color="green" icon={<CheckCircleOutlined />}>Отгружено</Tag>
+                    )}
+                    {(invoice.status === 'shipped' || invoice.status === 'partially_returned') && r.qtyReturned > 0 && (
+                        <Tag color="green" icon={<CheckCircleOutlined />}>Принято</Tag>
+                    )}
+                </Space>
+            )
+        },
         {
             title: 'Кол-во', dataIndex: 'qtyPlanned', width: 100,
             render: (qty: number, r: InvoiceItem) => {
@@ -276,7 +331,7 @@ export default function InvoiceDetailPage() {
             title: 'Статус',
             width: 120,
             render: (_: any, r: InvoiceItem) => {
-                if (invoice.status === 'draft') {
+                if (isDraft) {
                     return r.qtyShipped > 0
                         ? <Tag color="green">Отгружено</Tag>
                         : <Tag color="default">Ожидает</Tag>;
@@ -382,7 +437,7 @@ export default function InvoiceDetailPage() {
                 </Descriptions>
             </Card>
 
-            {(invoice.status === 'draft' || invoice.status === 'shipped' || invoice.status === 'partially_returned') && (
+            {(invoice.status === 'draft' || invoice.status === 'shipped' || invoice.status === 'partially_returned' || invoice.status === 'partially_shipped') && (
                 <Card title="Быстрое сканирование" style={{ background: '#1A1A1A', border: 'none' }}>
                     <div
                         id="invoice-reader"
@@ -400,12 +455,21 @@ export default function InvoiceDetailPage() {
                 </Card>
             )}
 
-            <Card title="Позиции" style={{ background: '#1A1A1A', border: 'none' }} extra={isDraft && <Button type="primary" icon={<PlusOutlined />} onClick={() => setIsModalOpen(true)}>Добавить</Button>}>
+            {/* ЗАГОЛОВОК КАРТОЧКИ С ОБРАТНЫМИ КАВЫЧКАМИ */}
+            <Card
+                title={`Позиции (Отсканировано: ${scannedQr} из ${totalQr})`}
+                style={{ background: '#1A1A1A', border: 'none' }}
+                extra={isDraft && <Button type="primary" icon={<PlusOutlined />} onClick={() => setIsModalOpen(true)}>Добавить</Button>}
+            >
                 <Collapse items={collapseItems} style={{ background: '#111', borderColor: '#333' }} />
             </Card>
 
             <Space>
-                {isDraft && <Popconfirm title="Отгрузить накладную?" onConfirm={handleShip} okText="Да" cancelText="Нет"><Button type="primary" size="large">Отгрузить со склада</Button></Popconfirm>}
+                {isDraft && (
+                    <Popconfirm title="Отгрузить накладную?" onConfirm={handleShip} okText="Да" cancelText="Нет">
+                        <Button type="primary" size="large">Отгрузить со склада</Button>
+                    </Popconfirm>
+                )}
                 {(invoice.status === 'shipped' || invoice.status === 'partially_returned') && (
                     <Button type="primary" size="large" style={{ background: '#52c41a' }} onClick={openReceiveModal}>
                         Принять на склад

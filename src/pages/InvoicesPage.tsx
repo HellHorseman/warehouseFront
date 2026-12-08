@@ -16,6 +16,7 @@ interface Invoice {
 
 const statusColors: Record<string, string> = {
     draft: 'default',
+    partially_shipped: 'orange', // <-- Добавили
     shipped: 'blue',
     partially_returned: 'orange',
     returned: 'green',
@@ -23,6 +24,7 @@ const statusColors: Record<string, string> = {
 
 const statusLabels: Record<string, string> = {
     draft: 'Черновик',
+    partially_shipped: 'Частично отгружена', // <-- Добавили
     shipped: 'Отгружена',
     partially_returned: 'Частичный возврат',
     returned: 'Возвращена',
