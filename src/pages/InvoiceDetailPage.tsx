@@ -184,6 +184,17 @@ export default function InvoiceDetailPage() {
         }
     };
 
+    const handleCompleteReceive = async () => {
+        if (!invoice) return;
+        try {
+            await api.post(`/invoices/${id}/complete-receive`);
+            message.success('Приёмка завершена!');
+            fetchInvoice();
+        } catch (error: any) {
+            message.error(error.response?.data?.message || 'Ошибка завершения');
+        }
+    };
+
     // Открытие модалки приёмки
     const openReceiveModal = () => {
         if (!invoice) return;
@@ -372,9 +383,12 @@ export default function InvoiceDetailPage() {
             {
                 title: '', width: 50,
                 render: (_: any, r: InvoiceItem) => (
-                    <Popconfirm title="Удалить?" onConfirm={() => handleDeleteItem(r.id)} okText="Да" cancelText="Нет">
-                        <Button type="text" danger icon={<DeleteOutlined />} />
-                    </Popconfirm>
+                    // Показываем корзину только если позиция НЕ отгружена
+                    r.qtyShipped === 0 ? (
+                        <Popconfirm title="Удалить?" onConfirm={() => handleDeleteItem(r.id)} okText="Да" cancelText="Нет">
+                            <Button type="text" danger icon={<DeleteOutlined />} />
+                        </Popconfirm>
+                    ) : null
                 )
             }
         ] : [])
@@ -470,10 +484,16 @@ export default function InvoiceDetailPage() {
                         <Button type="primary" size="large">Отгрузить со склада</Button>
                     </Popconfirm>
                 )}
-                {(invoice.status === 'shipped' || invoice.status === 'partially_returned') && (
-                    <Button type="primary" size="large" style={{ background: '#52c41a' }} onClick={openReceiveModal}>
-                        Принять на склад
-                    </Button>
+
+                {(invoice.status === 'shipped' || invoice.status === 'partially_returned' || invoice.status === 'partially_shipped') && (
+                    <>
+                        <Button type="primary" size="large" style={{ background: '#52c41a' }} onClick={openReceiveModal}>
+                            Принять на склад (выбрать вручную)
+                        </Button>
+                        <Popconfirm title="Завершить приёмку? Накладная закроется." onConfirm={handleCompleteReceive} okText="Да" cancelText="Нет">
+                            <Button type="primary" size="large" danger>Завершить приёмку</Button>
+                        </Popconfirm>
+                    </>
                 )}
             </Space>
 
